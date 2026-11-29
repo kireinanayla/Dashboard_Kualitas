@@ -836,10 +836,10 @@ def get_data_final_in_control():
         if nomor not in st.session_state.peta_kendali_keputusan:
             raise ValueError(
                 f"Evaluasi penyebab pada Peta Kendali Tahap {nomor} belum selesai. "
-                "Tentukan terlebih dahulu apakah setiap titik Out of Control termasuk Random Causes atau Assignable Causes."
+                "Tentukan terlebih dahulu apakah setiap titik Out of Control memiliki Assignable Causes yang dapat diidentifikasi. Titik yang tidak dipilih akan dipertahankan, bukan otomatis dinyatakan sebagai Random Causes."
             )
         raise ValueError(
-            "Masih terdapat titik Out of Control yang dipertahankan sebagai Random Causes. "
+            "Masih terdapat titik Out of Control yang dipertahankan karena penyebab khususnya belum teridentifikasi. "
             "Proses belum mencapai kondisi In Control sehingga analisis ini belum dapat dilakukan."
         )
 
@@ -1056,8 +1056,8 @@ def halaman_peta_kendali():
                 )
             else:
                 st.warning(
-                    "Tidak ada subgrup yang dikategorikan sebagai Assignable Causes. "
-                    "Seluruh titik Out of Control dipertahankan sebagai Random Causes, "
+                    "Tidak ada subgrup yang dipilih sebagai Assignable Causes. "
+                    "Seluruh titik Out of Control tetap dipertahankan karena penyebab khususnya belum teridentifikasi, "
                     "sehingga belum dilakukan pembentukan peta kendali tahap berikutnya."
                 )
                 evaluasi_menunggu = True
@@ -1080,8 +1080,9 @@ def halaman_peta_kendali():
         st.write(
             "Tinjau setiap subgrup yang berada di luar batas kendali. Centang kolom "
             "**Assignable Causes** apabila penyimpangan disebabkan oleh faktor khusus "
-            "yang dapat diidentifikasi. Jika tidak dicentang, subgrup dipertahankan "
-            "sebagai **Random Causes** dan tetap digunakan dalam perhitungan berikutnya."
+            "yang dapat diidentifikasi. Jika tidak dicentang, subgrup tetap dipertahankan "
+            "dalam perhitungan berikutnya. Hal ini tidak otomatis membuktikan bahwa "
+            "titik tersebut merupakan **Random Causes**."
         )
 
         tabel_evaluasi = pd.DataFrame({
@@ -1133,7 +1134,7 @@ def halaman_peta_kendali():
         )
     elif tahap_akhir["tahap"] in st.session_state.peta_kendali_keputusan and not st.session_state.peta_kendali_keputusan[tahap_akhir["tahap"]]:
         st.warning(
-            "Terdapat titik Out of Control yang dipertahankan sebagai Random Causes. "
+            "Terdapat titik Out of Control yang tetap dipertahankan karena penyebab khususnya belum teridentifikasi. "
             "Proses belum terkendali secara statistik dan tidak dibuat peta tahap berikutnya."
         )
     else:
@@ -1533,76 +1534,6 @@ def generate_usulan_perbaikan(failure_mode, dampak, penyebab=""):
         "identifikasi penyebab kegagalan."
     )
 
-
-
-def generate_usulan_perbaikan(failure_mode, dampak, penyebab=""):
-    """
-    Menghasilkan rekomendasi perbaikan berdasarkan failure mode
-    dan dampak kegagalan menggunakan pencocokan kata kunci.
-    """
-    teks = " ".join([
-        str(failure_mode),
-        str(dampak),
-        str(penyebab)
-    ]).lower()
-
-    aturan = [
-        (
-            ["lengket", "melekat", "menempel", "mould box", "cetakan"],
-            "Melakukan pemeriksaan dan pembersihan mould box secara "
-            "berkala serta memastikan pelumasan sesuai prosedur "
-            "agar produk tidak melekat pada cetakan."
-        ),
-        (
-            ["gompal", "terkelupas", "pecah", "retak"],
-            "Mengevaluasi proses penanganan dan pemindahan produk, "
-            "memeriksa kondisi peralatan, serta memastikan produk "
-            "ditangani sesuai prosedur untuk mengurangi kerusakan."
-        ),
-        (
-            ["bolong", "berlubang", "rongga", "gelembung"],
-            "Memeriksa konsistensi campuran bahan baku dan parameter "
-            "proses produksi untuk memastikan struktur produk "
-            "terbentuk secara merata."
-        ),
-        (
-            ["dimensi", "ukuran", "wire", "kawat", "meleot", "putus"],
-            "Memeriksa kondisi dan ketegangan wire secara berkala, "
-            "memastikan posisi pemotongan sesuai standar, serta "
-            "mengganti wire yang mengalami kerusakan."
-        ),
-        (
-            ["kurang mengembang", "pengembangan", "mengembang"],
-            "Mengawasi komposisi bahan baku dan parameter proses "
-            "pengembangan serta memastikan proses berjalan sesuai "
-            "standar operasional."
-        ),
-        (
-            ["berat jenis", "kepadatan", "density"],
-            "Mengendalikan komposisi bahan baku dan memantau "
-            "parameter proses untuk menjaga keseragaman berat "
-            "jenis produk."
-        )
-    ]
-
-    hasil = []
-
-    for kata_kunci, saran in aturan:
-        if any(kata in teks for kata in kata_kunci):
-            hasil.append(saran)
-
-    if hasil:
-        return " ".join(dict.fromkeys(hasil))
-
-    return (
-        "Melakukan evaluasi terhadap penyebab kegagalan, memeriksa "
-        "kondisi proses dan peralatan terkait, serta menetapkan "
-        "tindakan pencegahan berdasarkan hasil identifikasi "
-        "penyebab kegagalan."
-    )
-
-
-
 def halaman_fmea():
     render_header(judul="Failure Mode and Effects Analysis (FMEA)")
 
@@ -1709,6 +1640,12 @@ def halaman_fmea():
         axis=1
     )
 
+    df_merged["Usulan Perbaikan"] = df_merged["Failure Mode / Penyebab Kegagalan"].apply(
+        lambda penyebab: generate_usulan_perbaikan(
+            failure_mode=penyebab, dampak="", penyebab=penyebab
+        )
+    )
+
     st.markdown("### Input Skor Severity & Occurrence")
 
     edited_fmea = st.data_editor(
@@ -1745,6 +1682,11 @@ def halaman_fmea():
             "Keterangan Prioritas": st.column_config.TextColumn(
                 "Keterangan Prioritas",
                 disabled=True
+            ),
+            "Usulan Perbaikan": st.column_config.TextColumn(
+                "Usulan Perbaikan",
+                disabled=True,
+                help="Usulan dibuat berdasarkan kata kunci penyebab kegagalan dari Fishbone."
             )
         },
         key="editor_fmea_otomatis"
@@ -1770,6 +1712,12 @@ def halaman_fmea():
             row["Severity"], row["Occurrence"]
         ),
         axis=1
+    )
+
+    hasil_akhir["Usulan Perbaikan"] = hasil_akhir["Failure Mode / Penyebab Kegagalan"].apply(
+        lambda penyebab: generate_usulan_perbaikan(
+            failure_mode=penyebab, dampak="", penyebab=penyebab
+        )
     )
 
     if st.button(
@@ -1828,9 +1776,6 @@ def halaman_fmea():
         file_name="Hasil_Analisis_FMEA_PT_XYZ.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     )
-
-
-
 MENU_ITEMS = {
     "Beranda (Input Data)": halaman_beranda,
     "Identifikasi Overdispersi": halaman_overdispersi,
