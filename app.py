@@ -1473,67 +1473,6 @@ def urutan_grade_risiko(grade):
     return urutan.get(grade, 99)
 
 
-def generate_usulan_perbaikan(failure_mode, dampak, penyebab=""):
-    teks = " ".join([
-        str(failure_mode),
-        str(dampak),
-        str(penyebab)
-    ]).lower()
-
-    aturan = [
-        (
-            ["lengket", "melekat", "menempel", "mould box", "cetakan"],
-            "Melakukan pemeriksaan dan pembersihan mould box "
-            "secara berkala serta memastikan pelumasan sesuai "
-            "prosedur agar produk tidak melekat pada cetakan."
-        ),
-        (
-            ["gompal", "terkelupas", "pecah", "retak"],
-            "Melakukan evaluasi penanganan dan pemindahan produk, "
-            "memeriksa kondisi peralatan, serta memastikan produk "
-            "ditangani sesuai prosedur untuk mengurangi kerusakan."
-        ),
-        (
-            ["bolong", "berlubang", "rongga", "gelembung"],
-            "Memeriksa konsistensi campuran bahan baku dan "
-            "parameter proses produksi serta melakukan pengawasan "
-            "agar struktur produk terbentuk secara merata."
-        ),
-        (
-            ["dimensi", "ukuran", "wire", "kawat", "meleot", "putus"],
-            "Melakukan pemeriksaan kondisi dan ketegangan wire "
-            "secara berkala, memastikan posisi pemotongan sesuai "
-            "standar, serta mengganti wire yang mengalami kerusakan."
-        ),
-        (
-            ["kurang mengembang", "pengembangan", "mengembang"],
-            "Melakukan pengawasan terhadap komposisi bahan baku "
-            "dan parameter proses pengembangan serta memastikan "
-            "kondisi proses sesuai standar operasional."
-        ),
-        (
-            ["berat jenis", "kepadatan", "density"],
-            "Melakukan pengendalian komposisi bahan baku dan "
-            "memantau parameter proses untuk menjaga keseragaman "
-            "berat jenis produk."
-        ),
-    ]
-
-    hasil = []
-    for kata_kunci, saran in aturan:
-        if any(kata in teks for kata in kata_kunci):
-            hasil.append(saran)
-
-    if hasil:
-        return " ".join(dict.fromkeys(hasil))
-
-    return (
-        "Melakukan evaluasi terhadap penyebab kegagalan, "
-        "memeriksa kondisi proses dan peralatan terkait, serta "
-        "menetapkan tindakan pencegahan berdasarkan hasil "
-        "identifikasi penyebab kegagalan."
-    )
-
 def halaman_fmea():
     render_header(judul="Failure Mode and Effects Analysis (FMEA)")
 
@@ -1640,11 +1579,6 @@ def halaman_fmea():
         axis=1
     )
 
-    df_merged["Usulan Perbaikan"] = df_merged["Failure Mode / Penyebab Kegagalan"].apply(
-        lambda penyebab: generate_usulan_perbaikan(
-            failure_mode=penyebab, dampak="", penyebab=penyebab
-        )
-    )
 
     st.markdown("### Input Skor Severity & Occurrence")
 
@@ -1683,11 +1617,6 @@ def halaman_fmea():
                 "Keterangan Prioritas",
                 disabled=True
             ),
-            "Usulan Perbaikan": st.column_config.TextColumn(
-                "Usulan Perbaikan",
-                disabled=True,
-                help="Usulan dibuat berdasarkan kata kunci penyebab kegagalan dari Fishbone."
-            )
         },
         key="editor_fmea_otomatis"
     )
@@ -1714,11 +1643,6 @@ def halaman_fmea():
         axis=1
     )
 
-    hasil_akhir["Usulan Perbaikan"] = hasil_akhir["Failure Mode / Penyebab Kegagalan"].apply(
-        lambda penyebab: generate_usulan_perbaikan(
-            failure_mode=penyebab, dampak="", penyebab=penyebab
-        )
-    )
 
     if st.button(
         "Hitung Nilai RPN & Urutkan Prioritas",
