@@ -706,8 +706,10 @@ def hitung_tahapan_peta_kendali(df_input, keputusan=None):
     yang telah dievaluasi sebagai Assignable Causes.
 
     keputusan berbentuk {nomor_tahap: [daftar_subgrup_assignable_cause]}.
-    Tahap berhenti jika belum dievaluasi, tidak ada Assignable Causes,
-    atau jumlah data tersisa tidak cukup untuk menghitung moving range.
+    Tahap berikutnya hanya dibentuk jika seluruh titik OOC pada tahap berjalan
+    telah diidentifikasi sebagai Assignable Causes dan dikeluarkan. Jika masih
+    ada titik OOC yang tidak teridentifikasi, proses berhenti dan dinyatakan
+    belum terkendali secara statistik.
     """
     dasar = df_input.copy()
     if "Subgrup" not in dasar.columns:
@@ -741,6 +743,10 @@ def hitung_tahapan_peta_kendali(df_input, keputusan=None):
 
         assignable = [int(x) for x in keputusan[nomor_tahap]]
         assignable = [x for x in assignable if x in set(ooc["Subgrup"].astype(int))]
+        # Jika masih ada titik OOC yang tidak teridentifikasi sebagai
+        # Assignable Causes, jangan membentuk peta kendali tahap berikutnya.
+        if len(assignable) < len(ooc):
+            break
         if not assignable:
             break
         if len(data_aktif) - len(assignable) < 2:
@@ -815,7 +821,12 @@ def hitung_level_sigma(total_cacat, total_unit, peluang_per_unit=1, shift=1.5):
 
 
 def get_data_final_in_control():
-    """Mengambil data akhir setelah seluruh titik OOC dievaluasi dan proses In Control."""
+    """Mengambil data tahap akhir hanya jika tidak ada titik OOC tersisa.
+
+    Jika masih terdapat titik OOC yang penyebab khususnya belum teridentifikasi,
+    proses dinyatakan belum terkendali dan data tidak dapat digunakan untuk
+    Runs Test maupun indeks kapabilitas proses.
+    """
     if st.session_state.df_produksi is None:
         return None
 
@@ -832,15 +843,11 @@ def get_data_final_in_control():
 
     tahap_akhir = tahapan[-1]
     if not tahap_akhir["ooc"].empty:
-        nomor = tahap_akhir["tahap"]
-        if nomor not in st.session_state.peta_kendali_keputusan:
-            raise ValueError(
-                f"Evaluasi penyebab pada Peta Kendali Tahap {nomor} belum selesai. "
-                "Tentukan terlebih dahulu apakah setiap titik Out of Control memiliki Assignable Causes yang dapat diidentifikasi. Titik yang tidak dipilih akan dipertahankan, bukan otomatis dinyatakan sebagai Random Causes."
-            )
         raise ValueError(
-            "Masih terdapat titik Out of Control yang dipertahankan karena penyebab khususnya belum teridentifikasi. "
-            "Proses belum mencapai kondisi In Control sehingga analisis ini belum dapat dilakukan."
+            "Terdapat titik Out of Control yang tetap dipertahankan karena "
+            "penyebab khususnya belum teridentifikasi. Proses belum terkendali "
+            "secara statistik dan tidak dibuat peta tahap berikutnya. "
+            "Runs Test dan Indeks Kapabilitas Proses belum dapat dilakukan."
         )
 
     return tahap_akhir["data"].copy()
@@ -1016,11 +1023,35 @@ def halaman_peta_kendali():
             marker=dict(size=7)
         ))
         if not ooc.empty:
-            fig.add_trace(go.Scatter(
-                x=ooc["Subgrup"], y=ooc["p_i"], mode="markers",
-                name="Out of Control",
-                marker=dict(color=MERAH, size=12, symbol="diamond")
-            ))
+            if tahap_ke in st.session_state.peta_kendali_keputusan:
+                assignable_plot = [
+                    int(x) for x in st.session_state.peta_kendali_keputusan[tahap_ke]
+                    if int(x) in set(ooc["Subgrup"].astype(int))
+                ]
+                random_plot = [
+                    int(x) for x in ooc["Subgrup"]
+                    if int(x) not in assignable_plot
+                ]
+                if assignable_plot:
+                    dfa = ooc[ooc["Subgrup"].isin(assignable_plot)]
+                    fig.add_trace(go.Scatter(
+                        x=dfa["Subgrup"], y=dfa["p_i"], mode="markers",
+                        name="Assignable Causes (dikeluarkan)",
+                        marker=dict(color=MERAH, size=12, symbol="diamond")
+                    ))
+                if random_plot:
+                    dfr = ooc[ooc["Subgrup"].isin(random_plot)]
+                    fig.add_trace(go.Scatter(
+                        x=dfr["Subgrup"], y=dfr["p_i"], mode="markers",
+                        name="Random Causes (dipertahankan)",
+                        marker=dict(color=KUNING, size=12, symbol="circle")
+                    ))
+            else:
+                fig.add_trace(go.Scatter(
+                    x=ooc["Subgrup"], y=ooc["p_i"], mode="markers",
+                    name="Out of Control",
+                    marker=dict(color=MERAH, size=12, symbol="diamond")
+                ))
         fig.update_layout(
             title=f"{res['chart_type']} — Tahap {tahap_ke}",
             xaxis_title="Subgrup", yaxis_title="Proporsi Cacat"
@@ -1055,12 +1086,12 @@ def halaman_peta_kendali():
                     + " dikeluarkan sebagai Assignable Causes."
                 )
             else:
-                st.warning(
-                    "Tidak ada subgrup yang dipilih sebagai Assignable Causes. "
-                    "Seluruh titik Out of Control tetap dipertahankan karena penyebab khususnya belum teridentifikasi, "
-                    "sehingga belum dilakukan pembentukan peta kendali tahap berikutnya."
+                st.success(
+                    "Tidak ada titik OOC yang dapat diidentifikasi sebagai Assignable Causes. "
+                    "Titik OOC tetap dipertahankan, proses belum terkendali secara statistik, "
+                    "dan peta kendali tahap berikutnya tidak dibuat."
                 )
-                evaluasi_menunggu = True
+                evaluasi_menunggu = False
 
             if st.button(
                 f"Ubah Evaluasi Tahap {tahap_ke}",
@@ -1079,10 +1110,10 @@ def halaman_peta_kendali():
         st.markdown("### Evaluasi Penyebab Out of Control")
         st.write(
             "Tinjau setiap subgrup yang berada di luar batas kendali. Centang kolom "
-            "**Assignable Causes** apabila penyimpangan disebabkan oleh faktor khusus "
-            "yang dapat diidentifikasi. Jika tidak dicentang, subgrup tetap dipertahankan "
-            "dalam perhitungan berikutnya. Hal ini tidak otomatis membuktikan bahwa "
-            "titik tersebut merupakan **Random Causes**."
+            "**Assignable Causes** apabila penyebab khususnya telah teridentifikasi. "
+            "Peta kendali tahap berikutnya hanya dibuat apabila seluruh titik OOC "
+            "pada tahap ini dapat diidentifikasi dan dikeluarkan. Jika masih ada "
+            "titik OOC yang tidak teridentifikasi, proses dinyatakan belum terkendali."
         )
 
         tabel_evaluasi = pd.DataFrame({
@@ -1132,10 +1163,11 @@ def halaman_peta_kendali():
         st.success(
             f"Proses mencapai kondisi In Control pada **Tahap {tahap_akhir['tahap']}**."
         )
-    elif tahap_akhir["tahap"] in st.session_state.peta_kendali_keputusan and not st.session_state.peta_kendali_keputusan[tahap_akhir["tahap"]]:
-        st.warning(
-            "Terdapat titik Out of Control yang tetap dipertahankan karena penyebab khususnya belum teridentifikasi. "
-            "Proses belum terkendali secara statistik dan tidak dibuat peta tahap berikutnya."
+    elif tahap_akhir["tahap"] in st.session_state.peta_kendali_keputusan:
+        st.error(
+            "Terdapat titik Out of Control yang tetap dipertahankan karena "
+            "penyebab khususnya belum teridentifikasi. Proses belum terkendali "
+            "secara statistik dan tidak dibuat peta tahap berikutnya."
         )
     else:
         st.info(
@@ -1438,39 +1470,146 @@ def halaman_fishbone():
         fig_fb = buat_gambar_fishbone(data_parsed, masalah_utama=st.session_state.fishbone_problem)
         st.plotly_chart(fig_fb, use_container_width=True)
 
-def kategori_prioritas_matriks(severity, occurrence):
-    """Menentukan Grade risiko berdasarkan matriks risiko perusahaan.
-
-    Severity: 1=Low, 2=Medium, 3=High, 4=Extreme, 5=Disaster.
-    Occurrence/Likelihood: 1=Low, 2=Medium, 3=High, 4=Extreme.
-    """
-    if pd.isna(severity) or pd.isna(occurrence):
+def kategori_prioritas_rpn(rpn):
+    if pd.isna(rpn):
         return "-"
-
-    severity = int(severity)
-    occurrence = int(occurrence)
-
-    matriks_grade = {
-        1: {1: "L (Low)", 2: "L (Low)", 3: "M (Medium)", 4: "M (Medium)"},
-        2: {1: "M (Medium)", 2: "M (Medium)", 3: "H (High)", 4: "H (High)"},
-        3: {1: "H (High)", 2: "H (High)", 3: "E (Extreme)", 4: "E (Extreme)"},
-        4: {1: "E (Extreme)", 2: "E (Extreme)", 3: "E (Extreme)", 4: "E (Extreme)"},
-        5: {1: "D (Disaster)", 2: "D (Disaster)", 3: "D (Disaster)", 4: "D (Disaster)"},
-    }
-
-    return matriks_grade.get(severity, {}).get(occurrence, "-")
+    if rpn >= 12:
+        return "Prioritas Tinggi (Segera Diperbaiki)"
+    elif rpn >= 6:
+        return "Prioritas Sedang (Perlu Pengendalian)"
+    else:
+        return "Prioritas Rendah (Pemantauan Rutin)"
 
 
-def urutan_grade_risiko(grade):
-    """Urutan grade risiko: Disaster, Extreme, High, Medium, Low."""
-    urutan = {
-        "D (Disaster)": 1,
-        "E (Extreme)": 2,
-        "H (High)": 3,
-        "M (Medium)": 4,
-        "L (Low)": 5,
-    }
-    return urutan.get(grade, 99)
+def generate_usulan_perbaikan(failure_mode, dampak, penyebab=""):
+    teks = " ".join([
+        str(failure_mode),
+        str(dampak),
+        str(penyebab)
+    ]).lower()
+
+    aturan = [
+        (
+            ["lengket", "melekat", "menempel", "mould box", "cetakan"],
+            "Melakukan pemeriksaan dan pembersihan mould box "
+            "secara berkala serta memastikan pelumasan sesuai "
+            "prosedur agar produk tidak melekat pada cetakan."
+        ),
+        (
+            ["gompal", "terkelupas", "pecah", "retak"],
+            "Melakukan evaluasi penanganan dan pemindahan produk, "
+            "memeriksa kondisi peralatan, serta memastikan produk "
+            "ditangani sesuai prosedur untuk mengurangi kerusakan."
+        ),
+        (
+            ["bolong", "berlubang", "rongga", "gelembung"],
+            "Memeriksa konsistensi campuran bahan baku dan "
+            "parameter proses produksi serta melakukan pengawasan "
+            "agar struktur produk terbentuk secara merata."
+        ),
+        (
+            ["dimensi", "ukuran", "wire", "kawat", "meleot", "putus"],
+            "Melakukan pemeriksaan kondisi dan ketegangan wire "
+            "secara berkala, memastikan posisi pemotongan sesuai "
+            "standar, serta mengganti wire yang mengalami kerusakan."
+        ),
+        (
+            ["kurang mengembang", "pengembangan", "mengembang"],
+            "Melakukan pengawasan terhadap komposisi bahan baku "
+            "dan parameter proses pengembangan serta memastikan "
+            "kondisi proses sesuai standar operasional."
+        ),
+        (
+            ["berat jenis", "kepadatan", "density"],
+            "Melakukan pengendalian komposisi bahan baku dan "
+            "memantau parameter proses untuk menjaga keseragaman "
+            "berat jenis produk."
+        ),
+    ]
+
+    hasil = []
+    for kata_kunci, saran in aturan:
+        if any(kata in teks for kata in kata_kunci):
+            hasil.append(saran)
+
+    if hasil:
+        return " ".join(dict.fromkeys(hasil))
+
+    return (
+        "Melakukan evaluasi terhadap penyebab kegagalan, "
+        "memeriksa kondisi proses dan peralatan terkait, serta "
+        "menetapkan tindakan pencegahan berdasarkan hasil "
+        "identifikasi penyebab kegagalan."
+    )
+
+
+
+def generate_usulan_perbaikan(failure_mode, dampak, penyebab=""):
+    """
+    Menghasilkan rekomendasi perbaikan berdasarkan failure mode
+    dan dampak kegagalan menggunakan pencocokan kata kunci.
+    """
+    teks = " ".join([
+        str(failure_mode),
+        str(dampak),
+        str(penyebab)
+    ]).lower()
+
+    aturan = [
+        (
+            ["lengket", "melekat", "menempel", "mould box", "cetakan"],
+            "Melakukan pemeriksaan dan pembersihan mould box secara "
+            "berkala serta memastikan pelumasan sesuai prosedur "
+            "agar produk tidak melekat pada cetakan."
+        ),
+        (
+            ["gompal", "terkelupas", "pecah", "retak"],
+            "Mengevaluasi proses penanganan dan pemindahan produk, "
+            "memeriksa kondisi peralatan, serta memastikan produk "
+            "ditangani sesuai prosedur untuk mengurangi kerusakan."
+        ),
+        (
+            ["bolong", "berlubang", "rongga", "gelembung"],
+            "Memeriksa konsistensi campuran bahan baku dan parameter "
+            "proses produksi untuk memastikan struktur produk "
+            "terbentuk secara merata."
+        ),
+        (
+            ["dimensi", "ukuran", "wire", "kawat", "meleot", "putus"],
+            "Memeriksa kondisi dan ketegangan wire secara berkala, "
+            "memastikan posisi pemotongan sesuai standar, serta "
+            "mengganti wire yang mengalami kerusakan."
+        ),
+        (
+            ["kurang mengembang", "pengembangan", "mengembang"],
+            "Mengawasi komposisi bahan baku dan parameter proses "
+            "pengembangan serta memastikan proses berjalan sesuai "
+            "standar operasional."
+        ),
+        (
+            ["berat jenis", "kepadatan", "density"],
+            "Mengendalikan komposisi bahan baku dan memantau "
+            "parameter proses untuk menjaga keseragaman berat "
+            "jenis produk."
+        )
+    ]
+
+    hasil = []
+
+    for kata_kunci, saran in aturan:
+        if any(kata in teks for kata in kata_kunci):
+            hasil.append(saran)
+
+    if hasil:
+        return " ".join(dict.fromkeys(hasil))
+
+    return (
+        "Melakukan evaluasi terhadap penyebab kegagalan, memeriksa "
+        "kondisi proses dan peralatan terkait, serta menetapkan "
+        "tindakan pencegahan berdasarkan hasil identifikasi "
+        "penyebab kegagalan."
+    )
+
 
 
 def halaman_fmea():
@@ -1493,9 +1632,7 @@ def halaman_fmea():
         '&nbsp;&nbsp;&nbsp;3. <b>High (3):</b> Terjadi 4–6 kali dalam 6 bulan.<br>'
         '&nbsp;&nbsp;&nbsp;4. <b>Extreme (4):</b> Terjadi &gt; 6 kali dalam 6 bulan.<br>'
         '• <b>Cara Membaca Nilai RPN (Risk Priority Number = Severity × Occurrence, rentang 1–20):</b><br>'
-        '&nbsp;&nbsp;&nbsp;Nilai RPN tetap dihitung dari perkalian Severity dan Occurrence sebagai informasi pendukung penilaian risiko.<br>'
-        '• <b>Penentuan Keterangan Prioritas:</b><br>'
-        '&nbsp;&nbsp;&nbsp;Keterangan prioritas ditentukan berdasarkan <b>matriks risiko perusahaan</b>, yaitu kombinasi kategori Severity dan Likelihood (Occurrence), sehingga menghasilkan Grade Low (L), Medium (M), High (H), Extreme (E), atau Disaster (D). Penyebab kegagalan diurutkan berdasarkan Grade tertinggi. Apabila terdapat Grade yang sama, nilai RPN tertinggi digunakan sebagai urutan berikutnya.'
+        '&nbsp;&nbsp;&nbsp;Penentuan prioritas dilakukan berdasarkan <b>peringkat nilai RPN tertinggi</b>. Semakin tinggi nilai RPN suatu penyebab kegagalan, maka penyebab tersebut memiliki tingkat risiko paling kritis dan <b>harus paling cepat segera diperbaiki</b>.'
         '</div></div>'
     )
 
@@ -1572,13 +1709,9 @@ def halaman_fmea():
         df_merged["Severity"] * df_merged["Occurrence"]
     )
 
-    df_merged["Keterangan Prioritas"] = df_merged.apply(
-        lambda row: kategori_prioritas_matriks(
-            row["Severity"], row["Occurrence"]
-        ),
-        axis=1
+    df_merged["Keterangan Prioritas"] = (
+        df_merged["RPN (S × O)"].apply(kategori_prioritas_rpn)
     )
-
 
     st.markdown("### Input Skor Severity & Occurrence")
 
@@ -1616,7 +1749,7 @@ def halaman_fmea():
             "Keterangan Prioritas": st.column_config.TextColumn(
                 "Keterangan Prioritas",
                 disabled=True
-            ),
+            )
         },
         key="editor_fmea_otomatis"
     )
@@ -1636,13 +1769,9 @@ def halaman_fmea():
         hasil_akhir["Severity"] * hasil_akhir["Occurrence"]
     )
 
-    hasil_akhir["Keterangan Prioritas"] = hasil_akhir.apply(
-        lambda row: kategori_prioritas_matriks(
-            row["Severity"], row["Occurrence"]
-        ),
-        axis=1
+    hasil_akhir["Keterangan Prioritas"] = (
+        hasil_akhir["RPN (S × O)"].apply(kategori_prioritas_rpn)
     )
-
 
     if st.button(
         "Hitung Nilai RPN & Urutkan Prioritas",
@@ -1651,23 +1780,17 @@ def halaman_fmea():
         st.session_state.fmea_scores = hasil_akhir.copy()
         st.rerun()
 
-    # Mengurutkan berdasarkan Grade matriks risiko, lalu RPN tertinggi.
-    hasil_akhir["_Urutan Grade"] = hasil_akhir["Keterangan Prioritas"].apply(
-        urutan_grade_risiko
-    )
+    # Mengurutkan berdasarkan RPN tertinggi
     hasil_akhir = hasil_akhir.sort_values(
-        ["_Urutan Grade", "RPN (S × O)"],
-        ascending=[True, False],
-        kind="stable"
+        "RPN (S × O)",
+        ascending=False
     ).reset_index(drop=True)
 
-    # Penyebab dengan Grade dan RPN yang sama memperoleh peringkat yang sama.
     hasil_akhir.insert(
         0,
         "Peringkat",
-        hasil_akhir.groupby(["_Urutan Grade", "RPN (S × O)"], sort=False).ngroup() + 1
+        np.arange(1, len(hasil_akhir) + 1)
     )
-    hasil_akhir = hasil_akhir.drop(columns=["_Urutan Grade"])
 
     st.markdown(
         "<div style='height: 14px;'></div>",
@@ -1675,7 +1798,7 @@ def halaman_fmea():
     )
 
     st.markdown(
-        "### Hasil Prioritas Perbaikan (Diurutkan berdasarkan Grade Risiko dan RPN)"
+        "### Hasil Prioritas Perbaikan (Diurutkan dari RPN Tertinggi)"
     )
 
     st.dataframe(
