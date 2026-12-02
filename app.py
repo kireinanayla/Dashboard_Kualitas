@@ -1206,7 +1206,7 @@ def halaman_runs_test():
         st.markdown(
             '<div class="interp-box interp-yellow">'
             '<b>Keputusan: Gagal menolak H₀.</b> Proporsi produk cacat menyebar secara acak '
-            '(taraf signifikansi α = 0,05). Proses dinyatakan terkendali berdasarkan uji keacakan.'
+            '(taraf signifikansi α = 0,05).'
             '</div>',
             unsafe_allow_html=True
         )
