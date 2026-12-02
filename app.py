@@ -706,10 +706,8 @@ def hitung_tahapan_peta_kendali(df_input, keputusan=None):
     yang telah dievaluasi sebagai Assignable Causes.
 
     keputusan berbentuk {nomor_tahap: [daftar_subgrup_assignable_cause]}.
-    Tahap berikutnya hanya dibentuk jika seluruh titik OOC pada tahap berjalan
-    telah diidentifikasi sebagai Assignable Causes dan dikeluarkan. Jika masih
-    ada titik OOC yang tidak teridentifikasi, proses berhenti dan dinyatakan
-    belum terkendali secara statistik.
+    Tahap berhenti jika belum dievaluasi, tidak ada Assignable Causes,
+    atau jumlah data tersisa tidak cukup untuk menghitung moving range.
     """
     dasar = df_input.copy()
     if "Subgrup" not in dasar.columns:
@@ -743,10 +741,6 @@ def hitung_tahapan_peta_kendali(df_input, keputusan=None):
 
         assignable = [int(x) for x in keputusan[nomor_tahap]]
         assignable = [x for x in assignable if x in set(ooc["Subgrup"].astype(int))]
-        # Jika masih ada titik OOC yang tidak teridentifikasi sebagai
-        # Assignable Causes, jangan membentuk peta kendali tahap berikutnya.
-        if len(assignable) < len(ooc):
-            break
         if not assignable:
             break
         if len(data_aktif) - len(assignable) < 2:
@@ -820,12 +814,13 @@ def hitung_level_sigma(total_cacat, total_unit, peluang_per_unit=1, shift=1.5):
 
 
 
-def get_data_final_in_control():
-    """Mengambil data tahap akhir hanya jika tidak ada titik OOC tersisa.
+def get_data_final_stage():
+    """Mengambil data dari tahap peta kendali terakhir yang sudah dievaluasi.
 
-    Jika masih terdapat titik OOC yang penyebab khususnya belum teridentifikasi,
-    proses dinyatakan belum terkendali dan data tidak dapat digunakan untuk
-    Runs Test maupun indeks kapabilitas proses.
+    Titik OOC yang dicentang sebagai Assignable Causes dikeluarkan.
+    Titik OOC yang tidak dicentang tetap dipertahankan. Jika evaluasi tahap
+    terakhir belum disimpan, analisis lanjutan belum boleh dijalankan.
+    Keputusan terkendali/tidak terkendali ditentukan melalui Runs Test.
     """
     if st.session_state.df_produksi is None:
         return None
@@ -842,15 +837,22 @@ def get_data_final_in_control():
         raise ValueError("Tidak terdapat tahapan peta kendali yang dapat dihitung.")
 
     tahap_akhir = tahapan[-1]
-    if not tahap_akhir["ooc"].empty:
+    if not tahap_akhir["ooc"].empty and tahap_akhir["tahap"] not in st.session_state.peta_kendali_keputusan:
         raise ValueError(
-            "Terdapat titik Out of Control yang tetap dipertahankan karena "
-            "penyebab khususnya belum teridentifikasi. Proses belum terkendali "
-            "secara statistik dan tidak dibuat peta tahap berikutnya. "
-            "Runs Test dan Indeks Kapabilitas Proses belum dapat dilakukan."
+            f"Evaluasi titik Out of Control pada Peta Kendali Tahap {tahap_akhir['tahap']} "
+            "belum diterapkan. Selesaikan evaluasi terlebih dahulu."
         )
 
     return tahap_akhir["data"].copy()
+
+
+def get_runs_test_data():
+    """Mengambil data tahap akhir dan menghitung Runs Test sebagai penentu kestabilan."""
+    df_final = get_data_final_stage()
+    if df_final is None:
+        return None, None
+    hasil_runs = hitung_runs_test(df_final["p_i"])
+    return df_final, hasil_runs
 
 
 
@@ -1023,35 +1025,11 @@ def halaman_peta_kendali():
             marker=dict(size=7)
         ))
         if not ooc.empty:
-            if tahap_ke in st.session_state.peta_kendali_keputusan:
-                assignable_plot = [
-                    int(x) for x in st.session_state.peta_kendali_keputusan[tahap_ke]
-                    if int(x) in set(ooc["Subgrup"].astype(int))
-                ]
-                random_plot = [
-                    int(x) for x in ooc["Subgrup"]
-                    if int(x) not in assignable_plot
-                ]
-                if assignable_plot:
-                    dfa = ooc[ooc["Subgrup"].isin(assignable_plot)]
-                    fig.add_trace(go.Scatter(
-                        x=dfa["Subgrup"], y=dfa["p_i"], mode="markers",
-                        name="Assignable Causes (dikeluarkan)",
-                        marker=dict(color=MERAH, size=12, symbol="diamond")
-                    ))
-                if random_plot:
-                    dfr = ooc[ooc["Subgrup"].isin(random_plot)]
-                    fig.add_trace(go.Scatter(
-                        x=dfr["Subgrup"], y=dfr["p_i"], mode="markers",
-                        name="Random Causes (dipertahankan)",
-                        marker=dict(color=KUNING, size=12, symbol="circle")
-                    ))
-            else:
-                fig.add_trace(go.Scatter(
-                    x=ooc["Subgrup"], y=ooc["p_i"], mode="markers",
-                    name="Out of Control",
-                    marker=dict(color=MERAH, size=12, symbol="diamond")
-                ))
+            fig.add_trace(go.Scatter(
+                x=ooc["Subgrup"], y=ooc["p_i"], mode="markers",
+                name="Out of Control",
+                marker=dict(color=MERAH, size=12, symbol="diamond")
+            ))
         fig.update_layout(
             title=f"{res['chart_type']} — Tahap {tahap_ke}",
             xaxis_title="Subgrup", yaxis_title="Proporsi Cacat"
@@ -1060,8 +1038,8 @@ def halaman_peta_kendali():
 
         if ooc.empty:
             st.success(
-                f"Proses sudah terkendali secara statistik pada Tahap {tahap_ke}. "
-                f"Seluruh {res['jumlah_ic']} subgrup berada di dalam batas kendali."
+                f"Seluruh {res['jumlah_ic']} subgrup berada di dalam batas kendali pada Tahap {tahap_ke}. "
+                "Data tahap akhir tetap dilanjutkan ke Runs Test untuk menentukan keacakan proses."
             )
             continue
 
@@ -1070,8 +1048,9 @@ def halaman_peta_kendali():
             f"""<div style="background-color: rgba(255, 165, 0, 0.10);
                         border-left: 5px solid #f0a22e; border-radius: 6px;
                         padding: 0.75rem 1rem; font-size: 0.9rem;">
-                ⚠️ &nbsp;<b>Tahap {tahap_ke} belum terkendali secara statistik.</b>
-                Ditemukan {len(ooc)} subgrup <b>Out of Control</b>, yaitu: {daftar_ooc}.
+                ⚠️ &nbsp;<b>Pada Tahap {tahap_ke} masih terdapat titik Out of Control.</b>
+                Ditemukan {len(ooc)} subgrup, yaitu: {daftar_ooc}. Evaluasi titik tersebut
+                untuk menentukan subgrup yang termasuk Assignable Causes.
             </div>""",
             unsafe_allow_html=True
         )
@@ -1086,12 +1065,13 @@ def halaman_peta_kendali():
                     + " dikeluarkan sebagai Assignable Causes."
                 )
             else:
-                st.success(
-                    "Tidak ada titik OOC yang dapat diidentifikasi sebagai Assignable Causes. "
-                    "Titik OOC tetap dipertahankan, proses belum terkendali secara statistik, "
-                    "dan peta kendali tahap berikutnya tidak dibuat."
+                st.warning(
+                    "Tidak ada subgrup yang dikategorikan sebagai Assignable Causes. "
+                    "Seluruh titik Out of Control tetap dipertahankan pada data tahap akhir. "
+                    "Tahap peta kendali berikutnya tidak dibentuk; kestabilan proses selanjutnya "
+                    "ditentukan berdasarkan hasil Runs Test."
                 )
-                evaluasi_menunggu = False
+                evaluasi_menunggu = True
 
             if st.button(
                 f"Ubah Evaluasi Tahap {tahap_ke}",
@@ -1110,10 +1090,9 @@ def halaman_peta_kendali():
         st.markdown("### Evaluasi Penyebab Out of Control")
         st.write(
             "Tinjau setiap subgrup yang berada di luar batas kendali. Centang kolom "
-            "**Assignable Causes** apabila penyebab khususnya telah teridentifikasi. "
-            "Peta kendali tahap berikutnya hanya dibuat apabila seluruh titik OOC "
-            "pada tahap ini dapat diidentifikasi dan dikeluarkan. Jika masih ada "
-            "titik OOC yang tidak teridentifikasi, proses dinyatakan belum terkendali."
+            "**Assignable Causes** apabila penyimpangan disebabkan oleh faktor khusus "
+            "yang dapat diidentifikasi. Jika tidak dicentang, subgrup dipertahankan "
+            "sebagai **Random Causes** dan tetap digunakan dalam perhitungan berikutnya."
         )
 
         tabel_evaluasi = pd.DataFrame({
@@ -1161,13 +1140,14 @@ def halaman_peta_kendali():
     st.markdown("## Ringkasan Hasil Analisis")
     if ooc_akhir.empty:
         st.success(
-            f"Proses mencapai kondisi In Control pada **Tahap {tahap_akhir['tahap']}**."
+            f"Pada Tahap {tahap_akhir['tahap']} tidak terdapat titik Out of Control. "
+            "Data tahap akhir dapat dilanjutkan ke Runs Test untuk penilaian keacakan."
         )
-    elif tahap_akhir["tahap"] in st.session_state.peta_kendali_keputusan:
-        st.error(
-            "Terdapat titik Out of Control yang tetap dipertahankan karena "
-            "penyebab khususnya belum teridentifikasi. Proses belum terkendali "
-            "secara statistik dan tidak dibuat peta tahap berikutnya."
+    elif tahap_akhir["tahap"] in st.session_state.peta_kendali_keputusan and not st.session_state.peta_kendali_keputusan[tahap_akhir["tahap"]]:
+        st.warning(
+            "Terdapat titik Out of Control yang tetap dipertahankan karena tidak dicentang "
+            "sebagai Assignable Causes. Data tahap ini digunakan untuk Runs Test; "
+            "keputusan terkendali atau tidak terkendali ditentukan dari hasil uji keacakan."
         )
     else:
         st.info(
@@ -1183,9 +1163,8 @@ def halaman_runs_test():
         st.warning("Unggah data terlebih dahulu melalui halaman Beranda.")
         return
     try:
-        df_ctrl = get_data_final_in_control()
+        df_ctrl, rt = get_runs_test_data()
         df_ctrl, _ = hitung_peta_kendali(df_ctrl)
-        rt = hitung_runs_test(df_ctrl["p_i"])
     except Exception as e:
         st.error(str(e))
         return
@@ -1215,11 +1194,11 @@ def halaman_runs_test():
     render_kpi(d, "P", "P-value", f"{rt['p_value']:.4f}")
 
     st.markdown("<div style='height: 16px;'></div>", unsafe_allow_html=True)
-    if rt["p_value"] < alpha:
+    if rt["p_value"] <= alpha:
         st.markdown(
             '<div class="interp-box interp-red">'
             '<b>Keputusan: Tolak H₀.</b> Proporsi produk cacat tidak menyebar secara acak '
-            '(taraf signifikansi α = 0,05).'
+            '(taraf signifikansi α = 0,05). Proses belum dinyatakan terkendali.'
             '</div>',
             unsafe_allow_html=True
         )
@@ -1227,7 +1206,7 @@ def halaman_runs_test():
         st.markdown(
             '<div class="interp-box interp-yellow">'
             '<b>Keputusan: Gagal menolak H₀.</b> Proporsi produk cacat menyebar secara acak '
-            '(taraf signifikansi α = 0,05).'
+            '(taraf signifikansi α = 0,05). Proses dinyatakan terkendali berdasarkan uji keacakan.'
             '</div>',
             unsafe_allow_html=True
         )
@@ -1247,10 +1226,16 @@ def halaman_kapabilitas():
         return
 
     try:
-        # Mengambil data yang sudah In Control dari iterasi peta kendali
-        df_final = get_data_final_in_control()
+        # Mengambil data tahap akhir yang sama dengan data pada Runs Test
+        df_final, hasil_runs = get_runs_test_data()
+        if hasil_runs["p_value"] <= 0.05:
+            raise ValueError(
+                "Hasil Runs Test menunjukkan pola tidak acak (p-value "
+                f"{hasil_runs['p_value']:.4f} ≤ 0,05). Proses belum dinyatakan terkendali, "
+                "sehingga indeks kapabilitas proses belum ditampilkan."
+            )
 
-        # Menghitung proporsi cacat berdasarkan data In Control
+        # Menghitung proporsi cacat berdasarkan data tahap akhir yang sama dengan Runs Test
         total_cacat = df_final["Jumlah Produk Cacat"].sum()
         total_unit = df_final["Jumlah Unit Diperiksa"].sum()
 
